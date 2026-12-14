@@ -1,7 +1,8 @@
-// E2E for the fictional demo store: drives the seller back office the way an AI agent would
-// (browser automation on stable ids), exports products.json, simulates the approved pull request
-// by serving the exported file, and checks the public storefront.
-// Run: PW=/path/to/node_modules/playwright node tests/e2e.cjs [baseUrl]
+// E2E for the fictional demo store. It drives the seller back office the way an AI agent would
+// (browser automation on stable ids), exports products.json, simulates the approved pull request by
+// serving the exported file, and checks the public storefront. Negative tests cover the bugs found in
+// the toko-demo review of 2026-12-14 (cited per test as "toko-demo review 2026-12-14 <id>").
+// Run: PW=/path/to/node_modules/playwright [CHROME_PATH=...] node tests/e2e.cjs [liveBaseUrl]
 const { chromium } = require(process.env.PW || 'playwright');
 const http = require('http');
 const fs = require('fs');
@@ -9,13 +10,41 @@ const os = require('os');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
-const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const KEY = 'tokoDemo.v2';
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml' };
+
+// Independent schema check (deliberately not the app's own Toko.validate).
+function schemaErrors(doc) {
+  const e = [];
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return ['root is not an object'];
+  if (!doc.meta || doc.meta.fictional !== true) e.push('meta.fictional !== true');
+  if (!doc.meta || !/^\d{4}-\d{2}-\d{2}$/.test(doc.meta.updated || '')) e.push('meta.updated not YYYY-MM-DD');
+  if (!Array.isArray(doc.products) || !doc.products.length) return e.concat('products missing');
+  const ids = new Set(), skus = new Set();
+  for (const p of doc.products) {
+    const at = (p && p.id) || '?';
+    if (!p || typeof p !== 'object') { e.push('product not object'); continue; }
+    if (typeof p.id !== 'string' || !/^[a-z0-9-]+$/.test(p.id) || ids.has(p.id)) e.push(at + ': bad or duplicate id'); ids.add(p.id);
+    if (typeof p.sku !== 'string' || !p.sku || skus.has(p.sku.toLowerCase())) e.push(at + ': bad or duplicate sku'); skus.add(String(p.sku).toLowerCase());
+    for (const k of ['name', 'category', 'description', 'image']) if (typeof p[k] !== 'string') e.push(at + ': ' + k + ' not string');
+    if (!Number.isInteger(p.price) || p.price <= 0) e.push(at + ': price');
+    if (!Number.isInteger(p.stock) || p.stock < 0) e.push(at + ': stock');
+    if (!Number.isInteger(p.weight_g) || p.weight_g <= 0) e.push(at + ': weight_g');
+    if (!['aktif', 'arsip'].includes(p.status)) e.push(at + ': status');
+    if (!Array.isArray(p.variants) || !p.variants.length) e.push(at + ': variants');
+    else for (const v of p.variants) if (typeof v.label !== 'string' || !v.label || !Number.isInteger(v.price_add) || p.price + v.price_add <= 0) e.push(at + ': variant ' + JSON.stringify(v));
+    if (typeof p.image === 'string' && !/^data:image\//.test(p.image) && !fs.existsSync(path.join(ROOT, p.image))) e.push(at + ': image file missing ' + p.image);
+    for (const k of Object.keys(p)) if (!['id', 'sku', 'name', 'category', 'price', 'stock', 'weight_g', 'variants', 'description', 'image', 'status'].includes(k)) e.push(at + ': unexpected key ' + k);
+    if (/(rating|ulasan|terjual|review)/i.test(JSON.stringify(p))) e.push(at + ': social proof field');
+  }
+  return e;
+}
 
 function copyDir(src, dst) {
   fs.mkdirSync(dst, { recursive: true });
   for (const e of fs.readdirSync(src, { withFileTypes: true })) {
-    if (['.git', 'tests', 'node_modules'].includes(e.name)) continue;
+    if (['.git', 'tests', 'node_modules', '.claude'].includes(e.name)) continue;
     const s = path.join(src, e.name), d = path.join(dst, e.name);
     e.isDirectory() ? copyDir(s, d) : fs.copyFileSync(s, d);
   }
@@ -35,147 +64,299 @@ function serve(dir) {
 
 let passed = 0, failed = 0;
 function check(name, cond, detail) {
-  if (cond) { passed++; console.log('PASS', name); } else { failed++; console.log('FAIL', name, detail === undefined ? '' : JSON.stringify(detail)); }
+  if (cond) { passed++; console.log('PASS', name); } else { failed++; console.log('FAIL', name, detail === undefined ? '' : JSON.stringify(detail).slice(0, 300)); }
+}
+function finish(browser, srv) {
+  return browser.close().then(() => { if (srv) srv.close(); console.log(`\n${passed} passed, ${failed} failed`); process.exit(failed ? 1 : 0); });
 }
 
 (async () => {
   const live = process.argv[2];
-  let srv, base, dir;
-  if (live) { base = live.replace(/\/?$/, '/'); }
-  else {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'toko-demo-'));
-    copyDir(ROOT, dir);
-    srv = await serve(dir);
-    base = 'http://127.0.0.1:' + srv.address().port + '/';
-  }
   const browser = await chromium.launch({ executablePath: CHROME });
   const errors = [];
-  const ctx = await browser.newContext({ viewport: { width: 390, height: 860 } });
-  ctx.on('page', p => {
-    p.on('pageerror', e => errors.push(p.url() + ' ' + e.message));
-    p.on('console', m => { if (m.type() === 'error') errors.push(p.url() + ' ' + m.text()); });
-  });
-  const page = await ctx.newPage();
+  function watch(ctx) {
+    ctx.on('page', p => {
+      p.on('pageerror', e => errors.push(p.url() + ' ' + e.message));
+      p.on('console', m => { if (m.type() === 'error') errors.push(p.url() + ' ' + m.text()); });
+    });
+  }
+
+  // source: Kelvin chat 2026-12-14 ("proof agent can handle product upload add new product update price") and toko-demo review 2026-12-14 (no test validated the committed file).
+  const committed = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'products.json'), 'utf8'));
+  check('committed data/products.json passes independent schema', schemaErrors(committed).length === 0, schemaErrors(committed));
 
   if (live) {
-    // source: Kelvin 2026-12-14 request ("proof agent can handle product upload add new product update price") — live storefront must serve the catalogue.
+    // source: toko-demo review 2026-12-14 (live smoke hardcoded 12 products) — count from the live JSON instead.
+    const base = live.replace(/\/?$/, '/');
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 860 } }); watch(ctx);
+    const page = await ctx.newPage();
     const r = await page.goto(base);
     check('live storefront returns 200', r && r.status() === 200, r && r.status());
+    const liveDoc = await (await page.request.get(base + 'data/products.json')).json();
+    check('live products.json passes independent schema', schemaErrors(liveDoc).filter(x => !/image file missing/.test(x)).length === 0, schemaErrors(liveDoc));
+    check('live products.json matches committed file', JSON.stringify(liveDoc) === JSON.stringify(committed));
     await page.waitForSelector('#grid .card');
-    check('live storefront shows 12 products', (await page.locator('#grid .card').count()) === 12);
+    const active = liveDoc.products.filter(p => p.status === 'aktif').length;
+    check('live storefront shows every active product (' + active + ')', (await page.locator('#grid .card').count()) === active);
     const s = await page.goto(base + 'seller/');
     check('live seller page returns 200', s && s.status() === 200);
+    await page.waitForSelector('body[data-ready="1"]');
+    check('live seller shows local-copy base line', /Salinan lokal berdasarkan/.test(await page.textContent('#baseInfo')));
     check('no console errors', errors.length === 0, errors);
-    await browser.close();
-    console.log(`\n${passed} passed, ${failed} failed`);
-    process.exit(failed ? 1 : 0);
+    return finish(browser);
   }
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'toko-demo-'));
+  copyDir(ROOT, dir);
+  const dataFile = path.join(dir, 'data', 'products.json');
+  const originalData = fs.readFileSync(dataFile, 'utf8');
+  const srv = await serve(dir);
+  const base = 'http://127.0.0.1:' + srv.address().port + '/';
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 860 } }); watch(ctx);
+  const page = await ctx.newPage();
+  const val = async id => Number(await page.inputValue('#price-' + id));
+  const stock = async id => Number(await page.inputValue('#stock-' + id));
 
   // --- Seller back office -------------------------------------------------
   await page.goto(base + 'seller/');
   await page.waitForSelector('body[data-ready="1"]');
   await page.fill('#actor', 'Agen AI (uji)');
+  // source: toko-demo review 2026-12-14 H2 (stale local copy) — the page states which repository data the local copy is based on.
+  check('seller shows "Salinan lokal berdasarkan" with the data date', /Salinan lokal berdasarkan data toko tanggal \d{4}-\d{2}-\d{2}/.test(await page.textContent('#baseInfo')));
 
-  // source: Kelvin 2026-12-14 request ("proof agent can handle product upload add new product") — add a product through the seller form.
+  // source: toko-demo review 2026-12-14 M (photo type only checked via accept) — wrong MIME is rejected.
+  await page.setInputFiles('#f-image', { name: 'catatan.txt', mimeType: 'text/plain', buffer: Buffer.from('bukan foto') });
+  check('non-image file rejected', /Format foto/.test(await page.textContent('#addMsg')), await page.textContent('#addMsg'));
+  // source: toko-demo review 2026-12-14 M (photo size) — a photo over 200 KB is rejected.
+  await page.setInputFiles('#f-image', { name: 'besar.png', mimeType: 'image/png', buffer: Buffer.alloc(250 * 1024, 1) });
+  check('photo over 200 KB rejected', /lebih dari 200 KB/.test(await page.textContent('#addMsg')), await page.textContent('#addMsg'));
+  // source: toko-demo review 2026-12-14 M (submit before FileReader finishes saved the default image) — submit is blocked while reading.
+  await page.evaluate(() => {
+    const orig = FileReader.prototype.readAsDataURL;
+    FileReader.prototype.readAsDataURL = function (f) { setTimeout(() => orig.call(this, f), 1200); };
+    window.__restoreFR = () => { FileReader.prototype.readAsDataURL = orig; };
+  });
+  await page.setInputFiles('#f-image', path.join(ROOT, 'img', 'default.svg'));
+  check('submit button disabled while photo is read', await page.isDisabled('#f-submit'));
+  await page.evaluate(() => document.getElementById('addForm').requestSubmit());
+  check('submit during photo read is refused', /masih diproses/.test(await page.textContent('#addMsg')), await page.textContent('#addMsg'));
+  await page.waitForSelector('#imgPreview', { state: 'visible' });
+  check('submit re-enabled after photo is read', !(await page.isDisabled('#f-submit')));
+  await page.evaluate(() => window.__restoreFR());
+
+  // source: Kelvin chat 2026-12-14 ("add new product") — add a product through the seller form, price typed as "24.000".
   await page.fill('#f-name', 'Roti Pisang Keju');
   await page.fill('#f-category', 'Roti');
-  await page.fill('#f-price', '24000');
+  await page.fill('#f-price', '24.000');
   await page.fill('#f-stock', '7');
   await page.fill('#f-sku', 'RT-004');
   await page.fill('#f-weight', '120');
-  await page.fill('#f-variants', 'Satuan:0; Isi 3:46000');
-  await page.fill('#f-desc', 'Roti isi pisang dan keju cheddar (produk uji, fiktif).');
-  await page.setInputFiles('#f-image', path.join(ROOT, 'img', 'default.svg'));
-  await page.waitForSelector('#imgPreview', { state: 'visible' });
+  await page.fill('#f-variants', 'Satuan:0; Isi 3:46.000');
+  await page.fill('#f-desc', 'Roti isi pisang dan keju (produk uji, fiktif).');
   await page.click('#f-submit');
   await page.waitForSelector('tr[data-id="roti-pisang-keju"]');
-  check('new product appears in seller table', await page.locator('tr[data-id="roti-pisang-keju"]').count() === 1);
-  check('add form confirms save', /tersimpan/.test(await page.textContent('#addMsg')));
+  check('new product appears in seller table with price 24000', (await val('roti-pisang-keju')) === 24000, await val('roti-pisang-keju'));
 
-  // source: Kelvin 2026-12-14 request — duplicate SKU must be refused, not silently saved.
-  await page.fill('#f-name', 'Duplikat');
-  await page.fill('#f-category', 'Roti');
-  await page.fill('#f-price', '1000');
-  await page.fill('#f-stock', '1');
-  await page.fill('#f-sku', 'RT-004');
-  await page.fill('#f-weight', '10');
+  // source: Kelvin chat 2026-12-14 — a duplicate SKU (any case) must be refused, not silently saved.
+  await page.fill('#f-name', 'Duplikat'); await page.fill('#f-category', 'Roti'); await page.fill('#f-price', '1000');
+  await page.fill('#f-stock', '1'); await page.fill('#f-sku', 'rt-004'); await page.fill('#f-weight', '10');
   await page.click('#f-submit');
-  check('duplicate SKU rejected', /SKU sudah dipakai/.test(await page.textContent('#addMsg')));
-  await page.fill('#f-name', ''); await page.fill('#f-sku', '');
+  check('duplicate SKU rejected', /SKU sudah dipakai/.test(await page.textContent('#addMsg')) && (await page.locator('tr[data-id="duplikat"]').count()) === 0);
 
-  // source: Kelvin 2026-12-14 request ("update price") — bulk +10% on one category, rounded to Rp500.
+  // source: toko-demo review 2026-12-14 L (unescaped values) — a script-like product name renders as text.
+  const XSS = '<img src=x onerror="window.__xss=1">';
+  await page.fill('#f-name', XSS); await page.fill('#f-category', 'Uji'); await page.fill('#f-price', '1000');
+  await page.fill('#f-stock', '1'); await page.fill('#f-sku', 'XS-001'); await page.fill('#f-weight', '10');
+  await page.click('#f-submit');
+  await page.waitForTimeout(200);
+  check('script-like name shown as text in seller table', (await page.locator('#ptable tbody').innerText()).includes('<img src=x') &&
+    (await page.locator('#ptable tbody img[src="x"]').count()) === 0 && !(await page.evaluate(() => window.__xss)));
+
+  // source: Kelvin chat 2026-12-14 ("update price") and toko-demo review 2026-12-14 M (no preview) — bulk +10% on Pastry previews before it changes anything.
   await page.selectOption('#b-category', 'Pastry');
   await page.fill('#b-percent', '10');
   await page.click('#b-apply');
-  const val = async id => Number(await page.inputValue('#price-' + id));
-  check('bulk +10% croissant 18000 -> 20000', (await val('croissant-mentega')) === 20000, await val('croissant-mentega'));
-  check('bulk +10% pain au chocolat 20000 -> 22000', (await val('pain-au-chocolat')) === 22000, await val('pain-au-chocolat'));
-  check('bulk +10% danish 19000 -> 21000', (await val('danish-keju')) === 21000, await val('danish-keju'));
+  check('bulk preview lists 3 Pastry changes', (await page.locator('#bulkList li').count()) === 3);
+  check('bulk preview changes nothing before confirm', (await val('croissant-mentega')) === 18000);
+  await page.click('#b-confirm');
+  check('bulk +10% Pastry applied after confirm (18000→20000, 20000→22000, 19000→21000)',
+    (await val('croissant-mentega')) === 20000 && (await val('pain-au-chocolat')) === 22000 && (await val('danish-keju')) === 21000,
+    [await val('croissant-mentega'), await val('pain-au-chocolat'), await val('danish-keju')]);
   check('bulk leaves other categories alone', (await val('roti-tawar-gandum')) === 22000);
 
-  // source: Kelvin 2026-12-14 request ("update price") — single inline price edit.
+  // source: toko-demo review 2026-12-14 M (rounding: 15000 +1% = 15150 rounds back but was counted) — only real changes count.
+  await page.selectOption('#b-category', 'Roti');
+  await page.fill('#b-percent', '1');
+  await page.click('#b-apply');
+  const summary = await page.textContent('#bulkSummary');
+  check('rounding preview: 1 change, 3 unchanged after rounding', /^1 harga akan berubah; 3 tidak berubah/.test(summary), summary);
+  check('15000 +1% is not in the change list', (await page.locator('#bulkList li[data-id="roti-kopi-mentega"]').count()) === 0);
+  await page.click('#b-confirm');
+  check('15000 stays 15000 and 28000 becomes 28500', (await val('roti-kopi-mentega')) === 15000 && (await val('roti-sobek-cokelat')) === 28500);
+  check('bulk log counts only changed prices', /Ubah harga massal \+1% untuk Roti \(1 harga berubah\)/.test(await page.textContent('#log')));
+
+  // source: Kelvin chat 2026-12-14 ("update price") — single inline price edit (verified after reload below).
   await page.fill('#price-bolu-pandan', '47000');
   await page.press('#price-bolu-pandan', 'Tab');
-  check('single price edit saved', (await val('bolu-pandan')) === 47000);
 
-  // source: Kelvin 2026-12-14 request — CSV price paste by SKU.
-  await page.fill('#b-csv', 'sku,harga\nKR-002,115000\nXX-999,1000');
+  // source: toko-demo review 2026-12-14 H1 (CSV "20,000" became Rp20, "115.000" became Rp115) — malformed rows block the whole paste.
+  await page.fill('#b-csv', 'sku,harga\nKR-002,20,000');
   await page.click('#b-csv-apply');
-  check('CSV updates known SKU', (await val('kastengel')) === 115000);
-  check('CSV reports skipped unknown SKU', /dilewati/.test(await page.textContent('#bulkMsg')));
+  check('CSV "20,000" (3 columns) rejected, price unchanged', (await val('kastengel')) === 110000 && /2 kolom/.test(await page.textContent('#csvErrors')));
+  await page.fill('#b-csv', 'KR-002,abc');
+  await page.click('#b-csv-apply');
+  check('CSV non-number rejected', (await val('kastengel')) === 110000 && /harga tidak valid/.test(await page.textContent('#csvErrors')));
+  await page.fill('#b-csv', 'sku,harga\nKR-002,115.000\nXX-999,1000');
+  await page.click('#b-csv-apply');
+  check('CSV with one unknown SKU changes nothing', (await val('kastengel')) === 110000 && /SKU tidak dikenal/.test(await page.textContent('#csvErrors')) &&
+    /Tidak ada harga yang diubah/.test(await page.textContent('#bulkMsg')));
+  // source: toko-demo review 2026-12-14 H1 — "115.000", "Rp 21.500" and tab/semicolon separators are read as whole rupiah.
+  await page.fill('#b-csv', 'sku;harga\nKR-002;115.000\nPS-003\tRp 21.500\nRT-002,Rp29.000');
+  await page.click('#b-csv-apply');
+  check('CSV "115.000" → 115000, tab "Rp 21.500" → 21500, "Rp29.000" → 29000',
+    (await val('kastengel')) === 115000 && (await val('danish-keju')) === 21500 && (await val('roti-sobek-cokelat')) === 29000,
+    [await val('kastengel'), await val('danish-keju'), await val('roti-sobek-cokelat')]);
+  check('CSV error list cleared after a valid paste', (await page.locator('#csvErrors li').count()) === 0);
 
-  // source: Kelvin 2026-12-14 request — stock adjustment.
+  // source: Kelvin chat 2026-12-14 — stock adjustment (verified after reload, in the export and on the storefront below).
   await page.fill('#stock-nastar', '3');
   await page.press('#stock-nastar', 'Tab');
-  check('stock change saved', Number(await page.inputValue('#stock-nastar')) === 3);
 
-  // source: Kelvin 2026-12-14 request — archive a product (hidden from storefront).
+  // source: Kelvin chat 2026-12-14 and toko-demo review 2026-12-14 M (bulk included archived products) — archive, then bulk skips it.
   await page.click('#archive-putri-salju');
   check('archive sets status', (await page.textContent('#status-putri-salju')).trim() === 'arsip');
+  await page.selectOption('#b-category', 'Kue Kering');
+  await page.fill('#b-percent', '5');
+  await page.click('#b-apply');
+  check('bulk preview says 1 archived product skipped', /1 produk arsip dilewati/.test(await page.textContent('#bulkSummary')), await page.textContent('#bulkSummary'));
+  await page.click('#b-confirm');
+  check('bulk +5% Kue Kering: 120000→126000, 115000→121000, archived 95000 unchanged',
+    (await val('nastar')) === 126000 && (await val('kastengel')) === 121000 && (await val('putri-salju')) === 95000,
+    [await val('nastar'), await val('kastengel'), await val('putri-salju')]);
 
-  // source: Kelvin 2026-12-14 request — changes persist across reload (localStorage) with a change log.
+  // source: Kelvin chat 2026-12-14 — changes persist across reload with a change log.
   await page.reload();
   await page.waitForSelector('body[data-ready="1"]');
-  check('changes persist after reload', (await val('bolu-pandan')) === 47000 && await page.locator('tr[data-id="roti-pisang-keju"]').count() === 1);
+  check('after reload: price edit 47000, stock 3, new product kept',
+    (await val('bolu-pandan')) === 47000 && (await stock('nastar')) === 3 && (await page.locator('tr[data-id="roti-pisang-keju"]').count()) === 1);
   const logText = await page.textContent('#log');
-  check('change log records actor and actions', /Agen AI \(uji\)/.test(logText) && /Tambah produk Roti Pisang Keju/.test(logText) && /Ubah harga massal \+10%/.test(logText), logText.slice(0, 200));
+  check('change log records actor and actions', /Agen AI \(uji\)/.test(logText) && /Tambah produk Roti Pisang Keju/.test(logText) &&
+    /Stok Nastar: 15 → 3/.test(logText) && /Harga Bolu Pandan: Rp45\.000 → Rp47\.000/.test(logText), logText.slice(0, 300));
 
-  // source: Kelvin 2026-12-14 request — export products.json valid against the schema.
+  // source: toko-demo review 2026-12-14 H3 (quota errors swallowed, UI said "Tersimpan") — a failed save is visible.
+  await page.evaluate(() => { window.__origSet = Storage.prototype.setItem; Storage.prototype.setItem = function () { throw new DOMException('quota', 'QuotaExceededError'); }; });
+  await page.fill('#stock-lapis-legit', '2');
+  await page.press('#stock-lapis-legit', 'Tab');
+  check('storage failure shows an error, not "Tersimpan"', /Gagal menyimpan/.test(await page.textContent('#storageMsg')) &&
+    !/Tersimpan/.test(await page.textContent('#listMsg')), [await page.textContent('#storageMsg'), await page.textContent('#listMsg')]);
+  await page.evaluate(() => { Storage.prototype.setItem = window.__origSet; });
+  await page.fill('#stock-lapis-legit', '3');
+  await page.press('#stock-lapis-legit', 'Tab');
+  check('error clears once saving works again', (await page.textContent('#storageMsg')) === '' && /Tersimpan/.test(await page.textContent('#listMsg')));
+
+  // source: toko-demo review 2026-12-14 M (reset wiped edits with no confirmation) — reset needs a second click.
+  check('reset confirmation hidden until reset is clicked', await page.isHidden('#resetConfirm'));
+  await page.click('#reset');
+  check('reset asks for confirmation and changes nothing yet', await page.isVisible('#resetConfirm') && (await val('bolu-pandan')) === 47000);
+  await page.click('#resetNo');
+  check('cancel hides the reset confirmation and keeps edits', await page.isHidden('#resetConfirm') && (await val('bolu-pandan')) === 47000);
+
+  // source: toko-demo review 2026-12-14 L (download link before export) — no download link until a valid export.
+  check('download link hidden before export', await page.isHidden('#exportDownload'));
+  // source: Kelvin chat 2026-12-14 — export products.json for the pull request.
   await page.click('#export');
   check('export reports valid', /^Valid/.test(await page.textContent('#exportMsg')), await page.textContent('#exportMsg'));
+  check('download link shown after export', await page.isVisible('#exportDownload'));
   const exported = JSON.parse(await page.inputValue('#exportJson'));
-  const schemaErrs = await page.evaluate(d => Toko.validate(d), exported);
-  check('exported JSON passes schema', schemaErrs.length === 0, schemaErrs);
-  check('exported JSON has 13 products incl. new one', exported.products.length === 13 && exported.products.some(p => p.id === 'roti-pisang-keju' && p.price === 24000 && p.stock === 7));
-  check('exported JSON stays marked fictional', exported.meta.fictional === true);
+  check('exported JSON passes independent schema', schemaErrors(exported).length === 0, schemaErrors(exported));
+  const ex = id => exported.products.find(p => p.id === id) || {};
+  check('export contains new product, stock 3, edited prices, archive',
+    exported.products.length === committed.products.length + 2 && ex('roti-pisang-keju').price === 24000 && ex('roti-pisang-keju').variants[1].price_add === 46000 &&
+    ex('nastar').stock === 3 && ex('bolu-pandan').price === 47000 && ex('putri-salju').status === 'arsip' && ex('lapis-legit').stock === 3);
+  const today = new Date(); const ymd = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0');
+  check('export date is the local date', exported.meta.updated === ymd, exported.meta.updated);
   check('seller page no horizontal scroll at 390px', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 
+  // --- Corrupt and stale local state (separate browser contexts) ------------
+  // source: toko-demo review 2026-12-14 M (corrupt localStorage killed the page) — bad shapes fall back to the repository data.
+  for (const bad of ['{', JSON.stringify({ meta: {}, base: 'x', log: [], products: [1, 2] })]) {
+    const c = await browser.newContext(); watch(c);
+    const p = await c.newPage();
+    await p.addInitScript(([k, v]) => { if (!sessionStorage.getItem('seeded')) { localStorage.setItem(k, v); sessionStorage.setItem('seeded', '1'); } }, [KEY, bad]);
+    await p.goto(base + 'seller/');
+    await p.waitForSelector('body[data-ready="1"]');
+    check('corrupt local copy ' + JSON.stringify(bad.slice(0, 20)) + ' recovers with a notice',
+      /rusak/.test(await p.textContent('#listMsg')) && (await p.locator('#ptable tbody tr').count()) === committed.products.length);
+    await c.close();
+  }
+  // source: toko-demo review 2026-12-14 H2 — after the repository data changes, the seller is told and can reload it.
+  {
+    const c = await browser.newContext(); watch(c);
+    const p = await c.newPage();
+    await p.goto(base + 'seller/'); await p.waitForSelector('body[data-ready="1"]');
+    check('fresh copy shows no stale warning', await p.isHidden('#staleBox'));
+    const changed = JSON.parse(originalData); changed.meta.updated = '2027-01-02';
+    fs.writeFileSync(dataFile, JSON.stringify(changed, null, 2));
+    await p.reload(); await p.waitForSelector('body[data-ready="1"]');
+    check('stale warning shown after repository data changed', await p.isVisible('#staleBox'));
+    check('reload confirmation hidden until asked', await p.isHidden('#reloadConfirm'));
+    await p.click('#reloadSeed');
+    check('reload asks for confirmation', await p.isVisible('#reloadConfirm'));
+    await p.click('#reloadYes');
+    check('reload replaces the local copy with the new data', /tanggal 2027-01-02/.test(await p.textContent('#baseInfo')) && await p.isHidden('#staleBox'));
+    fs.writeFileSync(dataFile, originalData);
+    await c.close();
+  }
+
   // --- Simulate the approved pull request: serve the exported file ----------
-  // source: Kelvin 2026-12-14 request — storefront shows the update after the PR is merged.
-  fs.writeFileSync(path.join(dir, 'data', 'products.json'), JSON.stringify(exported, null, 2));
+  // source: Kelvin chat 2026-12-14 — the storefront shows the update after the PR is merged.
+  fs.writeFileSync(dataFile, JSON.stringify(exported, null, 2));
   const shop = await ctx.newPage();
   await shop.goto(base);
   await shop.waitForSelector('#grid .card');
-  check('storefront shows 12 active products (13 minus archived)', (await shop.locator('#grid .card').count()) === 12);
+  const activeCount = exported.products.filter(p => p.status === 'aktif').length;
+  check('storefront shows every active product (' + activeCount + ')', (await shop.locator('#grid .card').count()) === activeCount);
   check('archived product hidden from storefront', await shop.locator('.card[data-id="putri-salju"]').count() === 0);
+  check('storefront shows updated stock for Nastar', /stok 3\b/.test(await shop.textContent('.card[data-id="nastar"]')));
+  check('storefront shows updated price Rp20.000', /Rp20\.000/.test(await shop.textContent('.card[data-id="croissant-mentega"]')));
+  check('script-like name renders as text on storefront', (await shop.locator('#grid').innerText()).includes('<img src=x') && !(await shop.evaluate(() => window.__xss)));
   await shop.fill('#q', 'pisang');
   check('storefront search finds new product', await shop.locator('.card[data-id="roti-pisang-keju"]').count() === 1 && (await shop.locator('#grid .card').count()) === 1);
   await shop.fill('#q', '');
-  check('storefront shows updated price Rp20.000', /Rp20\.000/.test(await shop.textContent('.card[data-id="croissant-mentega"]')));
   await shop.selectOption('#sort', 'asc');
   const prices = await shop.$$eval('#grid .price', els => els.map(e => Number(e.textContent.replace(/\D/g, ''))));
-  check('sort by price ascending', prices.every((p, i) => !i || prices[i - 1] <= p), prices);
+  check('sort by price ascending', prices.length === activeCount && prices.every((p, i) => !i || prices[i - 1] <= p), prices);
   check('storefront no horizontal scroll at 390px', await shop.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await shop.goto(base + 'produk.html?id=roti-pisang-keju');
   await shop.waitForSelector('#pname');
   check('product page renders new product', (await shop.textContent('#pname')) === 'Roti Pisang Keju' && /Rp24\.000/.test(await shop.textContent('#pprice')));
   await shop.check('input[name=variant][value="1"]');
-  check('variant changes price', /Rp70\.000/.test(await shop.textContent('#pprice')), await shop.textContent('#pprice'));
+  check('variant changes price to Rp70.000', /Rp70\.000/.test(await shop.textContent('#pprice')), await shop.textContent('#pprice'));
   check('product page no horizontal scroll at 390px', await shop.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  check('no console errors in the main flow', errors.length === 0, errors);
 
-  check('no console errors', errors.length === 0, errors);
-  await browser.close();
-  srv.close();
-  console.log(`\n${passed} passed, ${failed} failed`);
-  process.exit(failed ? 1 : 0);
+  // --- Storefront failure paths (own context; their expected network errors are not counted) ---
+  {
+    const c = await browser.newContext();
+    const p = await c.newPage();
+    // source: toko-demo review 2026-12-14 M (failed fetch left "Memuat…" forever) — a readable error instead.
+    await p.route('**/data/products.json', r => r.fulfill({ status: 500, body: 'error' }));
+    await p.goto(base);
+    await p.waitForSelector('#grid [role=alert]');
+    check('storefront shows an error when data fails to load', /gagal dimuat/.test(await p.textContent('#grid')));
+    await p.goto(base + 'produk.html?id=nastar');
+    await p.waitForSelector('#main [role=alert]');
+    check('product page shows an error when data fails to load', /gagal dimuat/.test(await p.textContent('#main')));
+    await p.unroute('**/data/products.json');
+    // source: toko-demo review 2026-12-14 M (empty variants threw) — a product with no variants still renders its price.
+    const noVar = JSON.parse(originalData); noVar.products[0].variants = [];
+    await p.route('**/data/products.json', r => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(noVar) }));
+    const perr = []; p.on('pageerror', e => perr.push(e.message));
+    await p.goto(base + 'produk.html?id=' + noVar.products[0].id);
+    await p.waitForSelector('#pprice');
+    check('product with empty variants renders base price', /Rp22\.000/.test(await p.textContent('#pprice')) && perr.length === 0, perr);
+    await c.close();
+  }
+
+  return finish(browser, srv);
 })().catch(e => { console.error(e); process.exit(1); });

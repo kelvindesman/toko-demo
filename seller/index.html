@@ -15,20 +15,41 @@
   <nav><a href="../">Lihat toko</a></nav>
 </header>
 <main>
+  <p class="msg" id="storageMsg" role="alert"></p>
+  <div class="panel notice" id="staleBox" hidden>
+    <p id="staleText">Data toko di repositori sudah berubah sejak salinan lokal ini dibuat.</p>
+    <div class="row">
+      <button type="button" id="reloadSeed" aria-label="Muat data terbaru dari toko">Muat data terbaru dari toko</button>
+      <button type="button" class="ghost" id="keepLocal" aria-label="Tetap pakai salinan lokal">Tetap pakai salinan lokal</button>
+    </div>
+    <div class="row" id="reloadConfirm" hidden>
+      <p class="msg err">Perubahan lokal yang belum diekspor akan hilang.</p>
+      <button type="button" class="danger" id="reloadYes" aria-label="Ya, ganti dengan data terbaru">Ya, ganti dengan data terbaru</button>
+      <button type="button" class="ghost" id="reloadNo" aria-label="Batal">Batal</button>
+    </div>
+  </div>
+
   <section class="panel" aria-labelledby="h-actor">
     <h2 id="h-actor">Siapa yang mengubah</h2>
+    <p class="mute" id="baseInfo"></p>
     <div class="row">
-      <label class="f"><span>Nama pengubah (tercatat di log)</span><input id="actor" name="actor" value="Admin demo" aria-label="Nama pengubah"></label>
+      <label class="f"><span>Nama pengubah (tercatat di log)</span><input id="actor" name="actor" value="Admin demo" aria-label="Nama pengubah (tercatat di log)"></label>
       <button type="button" class="ghost" id="reset" aria-label="Kembalikan data awal">Kembalikan data awal</button>
+    </div>
+    <div class="row" id="resetConfirm" hidden>
+      <p class="msg err">Semua perubahan lokal dan log akan dihapus.</p>
+      <button type="button" class="danger" id="resetYes" aria-label="Ya, kembalikan data awal">Ya, kembalikan data awal</button>
+      <button type="button" class="ghost" id="resetNo" aria-label="Batal">Batal</button>
     </div>
   </section>
 
   <section class="panel" aria-labelledby="h-list">
     <h2 id="h-list">Daftar produk</h2>
-    <label class="f"><span>Cari di daftar</span><input id="tq" name="tq" type="search" aria-label="Cari di daftar produk" placeholder="Nama atau SKU"></label>
+    <label class="f"><span>Cari di daftar</span><input id="tq" name="tq" type="search" aria-label="Cari di daftar" placeholder="Nama atau SKU"></label>
     <div class="scroll" style="margin-top:10px">
       <table id="ptable">
-        <thead><tr><th>Produk</th><th>SKU</th><th>Kategori</th><th>Harga (Rp)</th><th>Stok</th><th>Status</th><th>Aksi</th></tr></thead>
+        <caption class="sr">Daftar produk toko (salinan lokal di browser ini)</caption>
+        <thead><tr><th scope="col">Produk</th><th scope="col">SKU</th><th scope="col">Kategori</th><th scope="col">Harga (Rp)</th><th scope="col">Stok</th><th scope="col">Status</th><th scope="col">Aksi</th></tr></thead>
         <tbody></tbody>
       </table>
     </div>
@@ -41,13 +62,13 @@
       <label class="f"><span>Nama produk</span><input id="f-name" name="name" required aria-label="Nama produk"></label>
       <label class="f"><span>Kategori</span><input id="f-category" name="category" list="catList" required aria-label="Kategori"></label>
       <datalist id="catList"></datalist>
-      <label class="f"><span>Harga (Rp, angka saja)</span><input id="f-price" name="price" type="number" min="1" step="1" inputmode="numeric" required aria-label="Harga"></label>
+      <label class="f"><span>Harga (Rp, angka saja)</span><input id="f-price" name="price" inputmode="numeric" required aria-label="Harga (Rp, angka saja)" placeholder="24000 atau 24.000"></label>
       <label class="f"><span>Stok</span><input id="f-stock" name="stock" type="number" min="0" step="1" inputmode="numeric" required aria-label="Stok"></label>
       <label class="f"><span>SKU</span><input id="f-sku" name="sku" required aria-label="SKU" placeholder="Contoh: PS-004"></label>
-      <label class="f"><span>Berat (gram)</span><input id="f-weight" name="weight_g" type="number" min="1" step="1" inputmode="numeric" required aria-label="Berat dalam gram"></label>
-      <label class="f full"><span>Varian (label:tambahan harga, pisahkan dengan titik koma)</span><input id="f-variants" name="variants" aria-label="Varian" placeholder="Satuan:0; Isi 6:88000" value="Satuan:0"></label>
+      <label class="f"><span>Berat (gram)</span><input id="f-weight" name="weight_g" type="number" min="1" step="1" inputmode="numeric" required aria-label="Berat (gram)"></label>
+      <label class="f full"><span>Varian (label:tambahan harga, pisahkan dengan titik koma)</span><input id="f-variants" name="variants" aria-label="Varian (label:tambahan harga, pisahkan dengan titik koma)" placeholder="Satuan:0; Isi 6:88.000; Setengah:-21.000" value="Satuan:0"></label>
       <label class="f full"><span>Deskripsi</span><textarea id="f-desc" name="description" aria-label="Deskripsi"></textarea></label>
-      <label class="f"><span>Foto produk (opsional, maks 200 KB)</span><input id="f-image" name="image" type="file" accept="image/*" aria-label="Foto produk"></label>
+      <label class="f"><span>Foto produk (opsional, PNG, JPG, WebP atau SVG, maks 200 KB)</span><input id="f-image" name="image" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" aria-label="Foto produk (opsional, PNG, JPG, WebP atau SVG, maks 200 KB)"></label>
       <img id="imgPreview" alt="Pratinjau foto produk">
       <div class="full"><button type="submit" id="f-submit">Simpan produk</button></div>
     </form>
@@ -57,26 +78,34 @@
   <section class="panel" aria-labelledby="h-bulk">
     <h2 id="h-bulk">Ubah harga massal</h2>
     <div class="row">
-      <label class="f"><span>Kategori</span><select id="b-category" name="bulk_category" aria-label="Kategori untuk ubah harga massal"><option value="">Semua kategori</option></select></label>
-      <label class="f"><span>Perubahan (%)</span><input id="b-percent" name="bulk_percent" type="number" step="0.1" aria-label="Persen perubahan harga" placeholder="10 atau -5"></label>
-      <button type="button" id="b-apply">Terapkan persen</button>
+      <label class="f"><span>Kategori</span><select id="b-category" name="bulk_category" aria-label="Kategori"><option value="">Semua kategori</option></select></label>
+      <label class="f"><span>Perubahan (%)</span><input id="b-percent" name="bulk_percent" type="number" step="0.1" aria-label="Perubahan (%)" placeholder="10 atau -5"></label>
+      <button type="button" id="b-apply">Pratinjau perubahan</button>
     </div>
-    <p class="mute">Hasil dibulatkan ke Rp500 terdekat.</p>
-    <label class="f"><span>Atau tempel CSV: sku,harga (satu baris per produk)</span><textarea id="b-csv" name="bulk_csv" aria-label="CSV sku dan harga" placeholder="PS-001,19000"></textarea></label>
+    <p class="mute">Hasil dibulatkan ke Rp500 terdekat. Produk yang diarsipkan dilewati.</p>
+    <div id="bulkPreview" class="preview" hidden>
+      <p id="bulkSummary"></p>
+      <ul id="bulkList"></ul>
+      <div class="row"><button type="button" id="b-confirm">Konfirmasi perubahan</button><button type="button" class="ghost" id="b-cancel">Batal</button></div>
+    </div>
+    <label class="f"><span>Atau tempel CSV: sku,harga (koma, titik koma atau tab; satu baris per produk)</span><textarea id="b-csv" name="bulk_csv" aria-label="Atau tempel CSV: sku,harga (koma, titik koma atau tab; satu baris per produk)" placeholder="PS-001,19000&#10;PS-002;Rp 21.000"></textarea></label>
     <div style="margin-top:8px"><button type="button" id="b-csv-apply">Terapkan CSV</button></div>
+    <p class="mute">Jika ada satu baris yang salah, tidak ada harga yang diubah sampai semua baris benar.</p>
     <p class="msg" id="bulkMsg" role="status"></p>
+    <ul class="msg err" id="csvErrors"></ul>
   </section>
 
   <section class="panel" aria-labelledby="h-export">
     <h2 id="h-export">Ekspor perubahan</h2>
     <p class="mute">Ekspor menghasilkan <code>data/products.json</code> baru. Agen mengajukannya sebagai pull request; toko publik berubah setelah manusia menyetujuinya.</p>
-    <div class="row"><button type="button" id="export">Ekspor perubahan</button><button type="button" class="ghost" id="exportCopy">Salin JSON</button><a id="exportDownload" download="products.json" href="#" style="align-self:center">Unduh products.json</a></div>
+    <div class="row"><button type="button" id="export">Ekspor perubahan</button><button type="button" class="ghost" id="exportCopy">Salin JSON</button><a id="exportDownload" download="products.json" class="btnlink" hidden>Unduh products.json</a></div>
     <p class="msg" id="exportMsg" role="status"></p>
     <label class="f"><span>JSON hasil ekspor</span><textarea id="exportJson" readonly aria-label="JSON hasil ekspor" style="min-height:160px;font-family:ui-monospace,monospace;font-size:12px"></textarea></label>
   </section>
 
   <section class="panel" aria-labelledby="h-log">
     <h2 id="h-log">Log perubahan</h2>
+    <p class="mute">Menyimpan 500 perubahan terakhir.</p>
     <ol id="log" reversed></ol>
   </section>
 </main>

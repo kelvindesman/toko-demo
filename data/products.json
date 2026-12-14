@@ -25,7 +25,7 @@
           "price_add": 2000
         }
       ],
-      "description": "Roti tawar gandum utuh, dipanggang tiap pagi. Tanpa pengawet, tahan 3 hari di suhu ruang.",
+      "description": "Roti tawar gandum, kemasan 450 g.",
       "image": "img/roti-tawar-gandum.svg",
       "status": "aktif"
     },
@@ -87,7 +87,7 @@
           "price_add": 88000
         }
       ],
-      "description": "Croissant dengan mentega, 27 lapisan.",
+      "description": "Croissant mentega, satuan atau isi 6.",
       "image": "img/croissant-mentega.svg",
       "status": "aktif"
     },
@@ -145,7 +145,7 @@
           "price_add": -21000
         }
       ],
-      "description": "Bolu pandan lembut dari daun pandan asli, diameter 20 cm.",
+      "description": "Bolu pandan, diameter 20 cm.",
       "image": "img/bolu-pandan.svg",
       "status": "aktif"
     },
@@ -207,7 +207,7 @@
           "price_add": -52000
         }
       ],
-      "description": "Nastar selai nanas buatan sendiri, toples 450 g.",
+      "description": "Nastar isi selai nanas, toples 450 g.",
       "image": "img/nastar.svg",
       "status": "aktif"
     },

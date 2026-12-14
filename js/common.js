@@ -13,6 +13,20 @@ window.Toko = (function () {
     return prefix + image;
   }
   function roundTo500(n) { return Math.max(0, Math.round(n / 500) * 500); }
+  // Parses a rupiah amount typed or pasted by a person or an agent.
+  // Accepts "20000", "20.000", "Rp 20.000", "Rp20.000". Anything else (e.g. "20,000", "1,5 juta", "abc") returns null,
+  // so a malformed value is rejected instead of being written as a wrong price.
+  function parsePrice(raw) {
+    const s = String(raw == null ? '' : raw).replace(/^\s*rp\.?\s*/i, '').replace(/\s+/g, '');
+    if (/^\d+$/.test(s)) return Number(s);
+    if (/^\d{1,3}(\.\d{3})+$/.test(s)) return Number(s.replace(/\./g, ''));
+    return null;
+  }
+  // Price for a variant; never below 0 even if data were bad.
+  function variantPrice(p, i) {
+    const v = Array.isArray(p.variants) && p.variants[i];
+    return Math.max(0, p.price + (v && Number.isInteger(v.price_add) ? v.price_add : 0));
+  }
   // Validates the products.json shape the agent commits. Returns a list of errors (empty = valid).
   function validate(doc) {
     const errs = [];
@@ -22,20 +36,41 @@ window.Toko = (function () {
     const ids = new Set(), skus = new Set();
     doc.products.forEach((p, i) => {
       const at = 'produk #' + (i + 1);
+      if (!p || typeof p !== 'object') { errs.push(at + ': bukan objek'); return; }
       if (!/^[a-z0-9-]+$/.test(p.id || '')) errs.push(at + ': id tidak valid');
       if (ids.has(p.id)) errs.push(at + ': id ganda'); ids.add(p.id);
-      if (!p.sku) errs.push(at + ': sku kosong');
-      if (skus.has(p.sku)) errs.push(at + ': sku ganda'); skus.add(p.sku);
-      if (!p.name) errs.push(at + ': nama kosong');
-      if (!p.category) errs.push(at + ': kategori kosong');
+      if (typeof p.sku !== 'string' || !p.sku) errs.push(at + ': sku kosong');
+      else { const k = p.sku.toLowerCase(); if (skus.has(k)) errs.push(at + ': sku ganda'); skus.add(k); }
+      if (typeof p.name !== 'string' || !p.name) errs.push(at + ': nama kosong');
+      if (typeof p.category !== 'string' || !p.category) errs.push(at + ': kategori kosong');
       if (!Number.isInteger(p.price) || p.price <= 0) errs.push(at + ': harga harus bilangan bulat > 0');
       if (!Number.isInteger(p.stock) || p.stock < 0) errs.push(at + ': stok harus bilangan bulat >= 0');
       if (!Number.isInteger(p.weight_g) || p.weight_g <= 0) errs.push(at + ': berat harus bilangan bulat > 0');
       if (!Array.isArray(p.variants) || !p.variants.length) errs.push(at + ': minimal satu varian');
-      else p.variants.forEach(v => { if (!v.label || !Number.isInteger(v.price_add)) errs.push(at + ': varian tidak valid'); });
+      else p.variants.forEach(v => {
+        if (!v || typeof v.label !== 'string' || !v.label || !Number.isInteger(v.price_add)) errs.push(at + ': varian tidak valid');
+        else if (Number.isInteger(p.price) && p.price + v.price_add <= 0) errs.push(at + ': harga varian ' + v.label + ' harus > 0');
+      });
       if (!['aktif', 'arsip'].includes(p.status)) errs.push(at + ': status harus aktif atau arsip');
     });
     return errs;
   }
-  return { rp, esc, imgSrc, roundTo500, validate };
+  function localDate(d) {
+    d = d || new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+  // Loads data/products.json for a storefront page; shows a readable error instead of a dead page.
+  async function loadCatalogue(url, onError) {
+    try {
+      const r = await fetch(url, { cache: 'no-store' });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const doc = await r.json();
+      if (!doc || !Array.isArray(doc.products)) throw new Error('format data tidak dikenal');
+      return doc;
+    } catch (e) {
+      onError('Data toko gagal dimuat (' + e.message + '). Coba muat ulang halaman.');
+      return null;
+    }
+  }
+  return { rp, esc, imgSrc, roundTo500, parsePrice, variantPrice, validate, localDate, loadCatalogue };
 })();

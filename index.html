@@ -29,10 +29,12 @@
 <script src="js/common.js"></script>
 <script>
 (async function () {
-  const { rp, esc, imgSrc } = Toko;
-  const res = await fetch('data/products.json', { cache: 'no-store' });
-  const doc = await res.json();
-  const all = doc.products.filter(p => p.status === 'aktif');
+  const { rp, esc, imgSrc, loadCatalogue } = Toko;
+  const doc = await loadCatalogue('data/products.json', m => {
+    document.getElementById('grid').innerHTML = '<p class="empty" role="alert">' + esc(m) + '</p>';
+  });
+  if (!doc) return;
+  const all = doc.products.filter(p => p && p.status === 'aktif' && Number.isInteger(p.price) && Number.isInteger(p.stock));
   const cat = document.getElementById('cat');
   [...new Set(all.map(p => p.category))].forEach(c => { const o = document.createElement('option'); o.value = c; o.textContent = c; cat.appendChild(o); });
   function render() {
@@ -46,7 +48,7 @@
       '<a class="card" data-id="' + esc(p.id) + '" href="produk.html?id=' + encodeURIComponent(p.id) + '">' +
       '<img src="' + esc(imgSrc(p.image, '')) + '" alt="' + esc(p.name) + '" loading="lazy" width="240" height="240">' +
       '<div class="b"><span class="n">' + esc(p.name) + '</span><span class="price">' + rp(p.price) + '</span>' +
-      '<span class="mute">' + esc(p.category) + ' · ' + (p.stock > 0 ? 'stok ' + p.stock : 'stok habis') + '</span></div></a>').join('')
+      '<span class="mute">' + esc(p.category) + ' · ' + (p.stock > 0 ? 'stok ' + esc(p.stock) : 'stok habis') + '</span></div></a>').join('')
       : '<p class="empty">Produk tidak ditemukan.</p>';
   }
   ['q', 'cat', 'sort'].forEach(id => document.getElementById(id).addEventListener('input', render));

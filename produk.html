@@ -19,25 +19,28 @@
 <script src="js/common.js"></script>
 <script>
 (async function () {
-  const { rp, esc, imgSrc } = Toko;
+  const { rp, esc, imgSrc, variantPrice, loadCatalogue } = Toko;
   const id = new URLSearchParams(location.search).get('id');
-  const doc = await (await fetch('data/products.json', { cache: 'no-store' })).json();
-  const p = doc.products.find(x => x.id === id && x.status === 'aktif');
   const main = document.getElementById('main');
+  const doc = await loadCatalogue('data/products.json', m => { main.innerHTML = '<p class="empty" role="alert">' + esc(m) + '</p>'; });
+  if (!doc) return;
+  const p = doc.products.find(x => x && x.id === id && x.status === 'aktif' && Number.isInteger(x.price));
   if (!p) { main.innerHTML = '<p class="empty">Produk tidak ditemukan. <a href="./">Kembali ke daftar produk</a></p>'; return; }
+  const variants = Array.isArray(p.variants) && p.variants.length ? p.variants : [{ label: 'Satuan', price_add: 0 }];
+  p.variants = variants;
   document.title = p.name + ' · Toko Roti Kenari (demo fiktif)';
   main.innerHTML =
     '<div class="pd"><img src="' + esc(imgSrc(p.image, '')) + '" alt="' + esc(p.name) + '" width="480" height="480">' +
     '<div><h1 id="pname">' + esc(p.name) + '</h1>' +
-    '<p class="price" id="pprice" aria-live="polite">' + rp(p.price + p.variants[0].price_add) + '</p>' +
-    '<p class="mute">SKU ' + esc(p.sku) + ' · ' + esc(p.category) + ' · berat ' + p.weight_g + ' g · ' +
-    (p.stock > 0 ? 'stok ' + p.stock : 'stok habis') + '</p>' +
+    '<p class="price" id="pprice" aria-live="polite">' + rp(variantPrice(p, 0)) + '</p>' +
+    '<p class="mute">SKU ' + esc(p.sku) + ' · ' + esc(p.category) + ' · berat ' + esc(p.weight_g) + ' g · ' +
+    (p.stock > 0 ? 'stok ' + esc(p.stock) : 'stok habis') + '</p>' +
     '<fieldset style="border:0;padding:0;margin:0 0 12px"><legend class="mute">Pilih varian</legend><div class="chips">' +
     p.variants.map((v, i) => '<label><input type="radio" name="variant" value="' + i + '"' + (i ? '' : ' checked') + '> ' + esc(v.label) + '</label>').join('') +
     '</div></fieldset><p>' + esc(p.description) + '</p>' +
     '<p class="mute">Ini toko demo: tidak ada pembelian sungguhan.</p></div></div>';
   main.querySelectorAll('input[name=variant]').forEach(r => r.addEventListener('change', () => {
-    document.getElementById('pprice').textContent = rp(p.price + p.variants[+r.value].price_add);
+    document.getElementById('pprice').textContent = rp(variantPrice(p, +r.value));
   }));
 })();
 </script>
