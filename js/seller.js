@@ -1,6 +1,7 @@
 // Seller back office for the fictional demo store. State lives in localStorage until exported.
 (async function () {
-  const { rp, esc, imgSrc, roundTo500, parsePrice, validate, localDate } = Toko;
+  const { rp, esc, imgSrc, roundTo500, parsePrice, badVariant, PRICE_MAX, validate, localDate } = Toko;
+  const KEEP_KEY = 'tokoDemo.keepLocal'; // session: stale warning dismissed for this repository version
   const KEY = 'tokoDemo.v2';
   const LOG_MAX = 500;
   const IMG_MAX_BYTES = 200 * 1024;
@@ -47,15 +48,19 @@
   let raw = null, saved = null, corrupt = false;
   try { raw = localStorage.getItem(KEY); } catch (e) { raw = null; }
   if (raw) { try { saved = JSON.parse(raw); } catch (e) { corrupt = true; } if (saved && !validState(saved)) { saved = null; corrupt = true; } }
+  // Keep the unreadable copy so unexported edits can still be recovered by hand.
+  let backedUp = false;
+  if (corrupt && raw) { try { localStorage.setItem(KEY + '.corrupt', raw); backedUp = true; } catch (e) { backedUp = false; } }
   if (saved) state = saved;
   else if (seedInfo) { state = fromSeed(seedInfo); store(); }
   else { fatal('Data toko gagal dimuat (' + (seedErr ? seedErr.message : 'tidak diketahui') + '). Coba muat ulang halaman.'); return; }
-  if (corrupt) msg($('listMsg'), 'Salinan lokal rusak, jadi data dimuat ulang dari data toko.', false);
+  if (corrupt) msg($('listMsg'), 'Salinan lokal rusak, jadi data dimuat ulang dari data toko.' + (backedUp ? ' Salinan lama disimpan di kunci ' + KEY + '.corrupt.' : ''), false);
   if (saved && !seedInfo) msg($('listMsg'), 'Data toko tidak bisa dicek (' + (seedErr ? seedErr.message : '') + '); memakai salinan lokal.', false);
 
   function renderBase() {
     $('baseInfo').textContent = 'Salinan lokal berdasarkan data toko tanggal ' + state.baseDate + ' (versi ' + state.base + ').';
-    $('staleBox').hidden = !(seedInfo && state.base !== seedInfo.version);
+    let kept = null; try { kept = sessionStorage.getItem(KEEP_KEY); } catch (e) { kept = null; }
+    $('staleBox').hidden = !(seedInfo && state.base !== seedInfo.version) || kept === (seedInfo && seedInfo.version);
     if (!$('staleBox').hidden) $('staleText').textContent = 'Data toko di repositori sudah berubah (versi ' + seedInfo.version + ') sejak salinan lokal ini dibuat (versi ' + state.base + '). Ekspor dari salinan lama bisa menimpa perubahan yang sudah digabung.';
   }
 
@@ -101,8 +106,10 @@
     const v = Number(t.value);
     let ok;
     if (m[1] === 'price') {
-      if (!Number.isInteger(v) || v <= 0) { msg($('listMsg'), 'Harga harus angka bulat lebih dari 0.', false); t.value = p.price; return; }
+      if (!Number.isSafeInteger(v) || v <= 0 || v > PRICE_MAX) { msg($('listMsg'), 'Harga harus angka bulat antara 1 dan 1.000.000.000.', false); t.value = p.price; return; }
       if (v === p.price) return;
+      const bad = badVariant(p.variants, v);
+      if (bad) { msg($('listMsg'), 'Harga ' + p.name + ' tidak diubah: varian ' + bad + ' akan bernilai Rp0 atau kurang.', false); t.value = p.price; return; }
       const old = p.price; p.price = v; ok = log('Harga ' + p.name + ': ' + rp(old) + ' → ' + rp(v));
     } else {
       if (!Number.isInteger(v) || v < 0) { msg($('listMsg'), 'Stok harus angka bulat 0 atau lebih.', false); t.value = p.stock; return; }
@@ -146,7 +153,7 @@
     r.readAsDataURL(f);
   });
   function slug(s) { return s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'produk'; }
-  // "Satuan:0; Isi 6:88.000; Setengah:-21.000" → variants; null when any part is malformed.
+  // "Satuan:0; Isi 6:88.000; Setengah:-21.000" → { variants } or { error } naming the bad part.
   function parseVariants(s, price) {
     const out = [];
     for (const part of (s || 'Satuan:0').split(';').map(x => x.trim()).filter(Boolean)) {
@@ -155,23 +162,24 @@
       let addS = i < 0 ? '0' : part.slice(i + 1).trim(), sign = 1;
       if (/^-/.test(addS)) { sign = -1; addS = addS.slice(1); }
       const amt = parsePrice(addS);
-      if (!label || amt === null) return null;
-      const add = sign * amt;
-      if (Number.isInteger(price) && price + add <= 0) return null;
-      out.push({ label, price_add: add });
+      if (!label) return { error: 'varian tanpa label' };
+      if (amt === null) return { error: 'varian ' + label + ': tambahan harga harus angka seperti 88000 atau 88.000' };
+      out.push({ label, price_add: sign * amt });
     }
-    return out.length ? out : null;
+    if (!out.length) return { error: 'minimal satu varian' };
+    if (Number.isInteger(price)) { const bad = badVariant(out, price); if (bad) return { error: 'varian ' + bad + ': total harga harus lebih dari Rp0' }; }
+    return { variants: out };
   }
   $('addForm').addEventListener('submit', e => {
     e.preventDefault();
     if (readingImage) { msg($('addMsg'), 'Tunggu: foto masih diproses.', false); return; }
     const name = $('f-name').value.trim(), category = $('f-category').value.trim(), sku = $('f-sku').value.trim();
     const price = parsePrice($('f-price').value), stock = Number($('f-stock').value), weight = Number($('f-weight').value);
-    const variants = parseVariants($('f-variants').value, price);
+    const pv = parseVariants($('f-variants').value, price), variants = pv.variants;
     const errs = [];
     if (!name) errs.push('nama'); if (!category) errs.push('kategori'); if (!sku) errs.push('SKU');
     if (!Number.isInteger(price) || price <= 0) errs.push('harga'); if (!Number.isInteger(stock) || stock < 0 || $('f-stock').value === '') errs.push('stok');
-    if (!Number.isInteger(weight) || weight <= 0) errs.push('berat'); if (!variants) errs.push('varian');
+    if (!Number.isInteger(weight) || weight <= 0) errs.push('berat'); if (pv.error) errs.push(pv.error);
     if (sku && state.products.some(p => p.sku.toLowerCase() === sku.toLowerCase())) errs.push('SKU sudah dipakai');
     if (errs.length) { msg($('addMsg'), 'Periksa: ' + errs.join(', ') + '.', false); return; }
     let id = slug(name), n = 2; while (find(id)) id = slug(name) + '-' + n++;
@@ -190,15 +198,19 @@
     if (!pct || !isFinite(pct) || pct <= -90 || pct > 500) { msg($('bulkMsg'), 'Isi persen antara -90 dan 500 (bukan 0).', false); return; }
     const inScope = state.products.filter(p => !cat || p.category === cat);
     const archived = inScope.filter(p => p.status === 'arsip').length;
-    const changes = [], same = [];
+    const changes = [], same = [], blocked = [];
     inScope.filter(p => p.status !== 'arsip').forEach(p => {
       const next = Math.max(500, roundTo500(p.price * (1 + pct / 100)));
-      (next === p.price ? same : changes).push({ id: p.id, name: p.name, old: p.price, next });
+      if (next === p.price) { same.push(p); return; }
+      const bad = next > PRICE_MAX ? 'harga di atas Rp1.000.000.000' : (badVariant(p.variants, next) ? 'varian ' + badVariant(p.variants, next) + ' jadi Rp0 atau kurang' : null);
+      if (bad) { blocked.push(p.name + ' (' + bad + ')'); return; }
+      changes.push({ id: p.id, name: p.name, old: p.price, next });
     });
     bulkPlan = { pct, cat, changes };
     $('bulkSummary').textContent = changes.length + ' harga akan berubah' +
       (same.length ? '; ' + same.length + ' tidak berubah setelah pembulatan' : '') +
-      (archived ? '; ' + archived + ' produk arsip dilewati' : '') + '.';
+      (archived ? '; ' + archived + ' produk arsip dilewati' : '') +
+      (blocked.length ? '; ' + blocked.length + ' diblokir: ' + blocked.join(', ') : '') + '.';
     $('bulkList').innerHTML = changes.map(c => '<li data-id="' + esc(c.id) + '">' + esc(c.name) + ': ' + rp(c.old) + ' → ' + rp(c.next) + '</li>').join('');
     $('b-confirm').disabled = !changes.length;
     $('bulkPreview').hidden = false; msg($('bulkMsg'), '', true);
@@ -218,26 +230,41 @@
   $('b-csv-apply').addEventListener('click', () => {
     const lines = $('b-csv').value.split(/\r?\n/);
     const errs = [], plan = [];
+    let seenRow = false, quoted = false;
     lines.forEach((line, i) => {
       if (!line.trim()) return;
-      const cols = line.split(/[,;\t]/).map(x => x.trim());
-      if (i === 0 && /^sku$/i.test(cols[0])) return;
+      // Spreadsheet exports may wrap cells in double quotes; they are removed before reading.
+      // One separator per row: tab, else semicolon, else comma (so "KR-002;20,000" keeps "20,000" as one price cell and is rejected as a price).
+      const sep = line.includes('\t') ? '\t' : line.includes(';') ? ';' : ',';
+      const cols = line.split(sep).map(x => { const t = x.trim(), m = /^"(.*)"$/.exec(t); if (m) quoted = true; return m ? m[1].trim() : t; });
+      const first = !seenRow; seenRow = true;
+      if (first && /^sku$/i.test(cols[0])) return;
       const at = 'Baris ' + (i + 1) + ' (' + line.trim().slice(0, 40) + ')';
       if (cols.length !== 2) { errs.push(at + ': harus tepat 2 kolom (sku dan harga); tulis harga tanpa koma, misalnya 20000 atau 20.000'); return; }
       const p = state.products.find(x => x.sku.toLowerCase() === cols[0].toLowerCase());
       if (!p) { errs.push(at + ': SKU tidak dikenal'); return; }
       const v = parsePrice(cols[1]);
-      if (v === null || v <= 0) { errs.push(at + ': harga tidak valid, pakai angka seperti 20000, 20.000 atau Rp 20.000'); return; }
+      if (v === null || v <= 0) { errs.push(at + ': harga tidak valid, pakai angka seperti 20000, 20.000 atau Rp 20.000 (maksimal 1.000.000.000)'); return; }
+      const bad = badVariant(p.variants, v);
+      if (bad) { errs.push(at + ': varian ' + bad + ' akan bernilai Rp0 atau kurang'); return; }
       if (plan.some(x => x.p === p)) { errs.push(at + ': SKU muncul dua kali'); return; }
       plan.push({ p, v });
     });
+    if (errs.length && /"/.test($('b-csv').value)) errs.push('Catatan: tanda kutip ganda di sekitar sel dibuang otomatis; harga di dalam tanda kutip tetap tidak boleh memakai koma.');
     $('csvErrors').innerHTML = errs.map(e => '<li>' + esc(e) + '</li>').join('');
     if (errs.length) { msg($('bulkMsg'), 'Tidak ada harga yang diubah: ' + errs.length + ' baris perlu diperbaiki.', false); return; }
     const done = plan.filter(x => x.p.price !== x.v).map(x => { const s = x.p.name + ' ' + rp(x.p.price) + ' → ' + rp(x.v); x.p.price = x.v; return s; });
     let ok = true;
     if (done.length) ok = log('Ubah harga via CSV: ' + done.join('; '));
     renderTable();
-    if (ok) okMsg($('bulkMsg'), done.length + ' harga diubah.'); else msg($('bulkMsg'), 'Harga diubah tetapi belum tersimpan di browser (lihat pesan di atas).', false);
+    const note = quoted ? ' Tanda kutip di sekitar sel dibuang.' : '';
+    if (ok) okMsg($('bulkMsg'), done.length + ' harga diubah.' + note); else msg($('bulkMsg'), 'Harga diubah tetapi belum tersimpan di browser (lihat pesan di atas).', false);
+  });
+
+  // Another tab of this page changed the same local copy: warn instead of silently overwriting each other.
+  window.addEventListener('storage', e => {
+    if (e.key !== KEY) return;
+    msg($('tabMsg'), 'Data diubah di tab lain. Muat ulang halaman ini sebelum mengedit lagi, supaya perubahan tidak saling menimpa.', false);
   });
 
   // Export.
@@ -269,7 +296,7 @@
   });
   $('reloadSeed').addEventListener('click', () => { $('reloadConfirm').hidden = false; });
   $('reloadNo').addEventListener('click', () => { $('reloadConfirm').hidden = true; });
-  $('keepLocal').addEventListener('click', () => { $('staleBox').hidden = true; });
+  $('keepLocal').addEventListener('click', () => { try { sessionStorage.setItem(KEEP_KEY, seedInfo ? seedInfo.version : ''); } catch (e) { /* hidden for this view only */ } $('staleBox').hidden = true; });
   $('reloadYes').addEventListener('click', () => {
     if (!seedInfo) return;
     $('reloadConfirm').hidden = true;

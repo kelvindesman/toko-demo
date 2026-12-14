@@ -13,14 +13,24 @@ window.Toko = (function () {
     return prefix + image;
   }
   function roundTo500(n) { return Math.max(0, Math.round(n / 500) * 500); }
+  // Highest price the back office accepts (Rp1.000.000.000); anything above is treated as a typo.
+  const PRICE_MAX = 1000000000;
   // Parses a rupiah amount typed or pasted by a person or an agent.
-  // Accepts "20000", "20.000", "Rp 20.000", "Rp20.000". Anything else (e.g. "20,000", "1,5 juta", "abc") returns null,
+  // Accepts "20000", "20.000", "Rp 20.000", "Rp20.000" (leading/trailing spaces and one space after "Rp" only).
+  // Anything else (e.g. "20,000", "20 00", "1,5 juta", "abc", above PRICE_MAX) returns null,
   // so a malformed value is rejected instead of being written as a wrong price.
   function parsePrice(raw) {
-    const s = String(raw == null ? '' : raw).replace(/^\s*rp\.?\s*/i, '').replace(/\s+/g, '');
-    if (/^\d+$/.test(s)) return Number(s);
-    if (/^\d{1,3}(\.\d{3})+$/.test(s)) return Number(s.replace(/\./g, ''));
-    return null;
+    const s = String(raw == null ? '' : raw).trim().replace(/^rp\.? ?/i, '');
+    let n = null;
+    if (/^\d+$/.test(s)) n = Number(s);
+    else if (/^\d{1,3}(\.\d{3})+$/.test(s)) n = Number(s.replace(/\./g, ''));
+    if (n === null || !Number.isSafeInteger(n) || n > PRICE_MAX) return null;
+    return n;
+  }
+  // Returns the label of the first variant whose total (price + price_add) would be Rp0 or less, else null.
+  function badVariant(variants, price) {
+    const v = (Array.isArray(variants) ? variants : []).find(x => x && Number.isInteger(x.price_add) && price + x.price_add <= 0);
+    return v ? v.label : null;
   }
   // Price for a variant; never below 0 even if data were bad.
   function variantPrice(p, i) {
@@ -43,7 +53,7 @@ window.Toko = (function () {
       else { const k = p.sku.toLowerCase(); if (skus.has(k)) errs.push(at + ': sku ganda'); skus.add(k); }
       if (typeof p.name !== 'string' || !p.name) errs.push(at + ': nama kosong');
       if (typeof p.category !== 'string' || !p.category) errs.push(at + ': kategori kosong');
-      if (!Number.isInteger(p.price) || p.price <= 0) errs.push(at + ': harga harus bilangan bulat > 0');
+      if (!Number.isSafeInteger(p.price) || p.price <= 0 || p.price > PRICE_MAX) errs.push(at + ': harga harus bilangan bulat > 0 dan maksimal Rp1.000.000.000');
       if (!Number.isInteger(p.stock) || p.stock < 0) errs.push(at + ': stok harus bilangan bulat >= 0');
       if (!Number.isInteger(p.weight_g) || p.weight_g <= 0) errs.push(at + ': berat harus bilangan bulat > 0');
       if (!Array.isArray(p.variants) || !p.variants.length) errs.push(at + ': minimal satu varian');
@@ -72,5 +82,5 @@ window.Toko = (function () {
       return null;
     }
   }
-  return { rp, esc, imgSrc, roundTo500, parsePrice, variantPrice, validate, localDate, loadCatalogue };
+  return { rp, esc, imgSrc, roundTo500, parsePrice, badVariant, PRICE_MAX, variantPrice, validate, localDate, loadCatalogue };
 })();

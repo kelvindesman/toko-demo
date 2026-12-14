@@ -124,6 +124,15 @@ function finish(browser, srv) {
   // source: toko-demo review 2026-12-14 H2 (stale local copy) — the page states which repository data the local copy is based on.
   check('seller shows "Salinan lokal berdasarkan" with the data date', /Salinan lokal berdasarkan data toko tanggal \d{4}-\d{2}-\d{2}/.test(await page.textContent('#baseInfo')));
 
+  // source: toko-demo review 2026-12-14 round 2 #1, #2, #4 — parsePrice itself: only well-formed whole rupiah up to Rp1.000.000.000; fails if it ever becomes lenient.
+  const priceCases = [['20000', 20000], ['20.000', 20000], ['Rp 20.000', 20000], ['Rp20.000', 20000], [' 20.000 ', 20000], ['1.000.000', 1000000],
+    ['020000', 20000], ['1000000000', 1000000000], ['20,000', null], ['20 00', null], ['2 0 0', null], ['Rp  20.000', null], ['20.00', null],
+    ['20.0000', null], ['1,5 juta', null], ['-5', null], ['', null], ['Rp', null], ['abc', null], ['1000000001', null], ['1.000.000.001', null],
+    ['99999999999999999999999', null]];
+  const priceGot = await page.evaluate(cs => cs.map(c => Toko.parsePrice(c[0])), priceCases);
+  const priceBad = priceCases.filter((c, i) => priceGot[i] !== c[1]).map((c, i) => c[0]);
+  check('parsePrice accepts only well-formed whole rupiah (' + priceCases.length + ' cases)', priceBad.length === 0, priceCases.map((c, i) => [c[0], c[1], priceGot[i]]).filter(x => x[1] !== x[2]));
+
   // source: toko-demo review 2026-12-14 M (photo type only checked via accept) — wrong MIME is rejected.
   await page.setInputFiles('#f-image', { name: 'catatan.txt', mimeType: 'text/plain', buffer: Buffer.from('bukan foto') });
   check('non-image file rejected', /Format foto/.test(await page.textContent('#addMsg')), await page.textContent('#addMsg'));
@@ -172,6 +181,27 @@ function finish(browser, srv) {
   check('script-like name shown as text in seller table', (await page.locator('#ptable tbody').innerText()).includes('<img src=x') &&
     (await page.locator('#ptable tbody img[src="x"]').count()) === 0 && !(await page.evaluate(() => window.__xss)));
 
+  // source: toko-demo review 2026-12-14 round 2 #4 (add form never tried bad prices) — nothing is added for any of these.
+  const before = await page.locator('#ptable tbody tr').count();
+  async function addTry(price, weight, variants) {
+    await page.evaluate(() => { document.getElementById('addForm').reset(); });
+    await page.fill('#f-name', 'Uji Harga'); await page.fill('#f-category', 'Uji'); await page.fill('#f-sku', 'UH-001');
+    await page.fill('#f-stock', '1'); await page.fill('#f-price', price); await page.fill('#f-weight', weight);
+    await page.fill('#f-variants', variants);
+    await page.click('#f-submit');
+    return page.textContent('#addMsg');
+  }
+  check('add form "24,000" rejected as harga', (await addTry('24,000', '', 'Satuan:0')) === 'Periksa: harga, berat.');
+  check('add form "1.000.000" accepted as a price (only berat missing)', (await addTry('1.000.000', '', 'Satuan:0')) === 'Periksa: berat.');
+  check('add form huge number rejected as harga', (await addTry('99999999999999999999999', '', 'Satuan:0')) === 'Periksa: harga, berat.');
+  const vComma = await addTry('20000', '10', 'Satuan:0; Isi 6:88,000');
+  check('add form variant "Isi 6:88,000" rejected', /^Periksa: varian Isi 6: tambahan harga/.test(vComma), vComma);
+  // source: toko-demo review 2026-12-14 round 2 #3 — a variant total of Rp0 or less is refused in the add form.
+  const vNeg = await addTry('20000', '10', 'Satuan:0; Setengah:-21.000');
+  check('add form negative variant total rejected', /^Periksa: varian Setengah: total harga harus lebih dari Rp0/.test(vNeg), vNeg);
+  check('no product added by the rejected attempts', (await page.locator('#ptable tbody tr').count()) === before);
+  await page.evaluate(() => { document.getElementById('addForm').reset(); document.getElementById('f-variants').value = 'Satuan:0'; });
+
   // source: Kelvin chat 2026-12-14 ("update price") and toko-demo review 2026-12-14 M (no preview) — bulk +10% on Pastry previews before it changes anything.
   await page.selectOption('#b-category', 'Pastry');
   await page.fill('#b-percent', '10');
@@ -195,9 +225,26 @@ function finish(browser, srv) {
   check('15000 stays 15000 and 28000 becomes 28500', (await val('roti-kopi-mentega')) === 15000 && (await val('roti-sobek-cokelat')) === 28500);
   check('bulk log counts only changed prices', /Ubah harga massal \+1% untuk Roti \(1 harga berubah\)/.test(await page.textContent('#log')));
 
+  // source: toko-demo review 2026-12-14 round 2 #3 — bulk -60% on Kue would push Bolu Pandan's "Setengah" variant (-21.000) to Rp0 or less: blocked in the preview.
+  await page.selectOption('#b-category', 'Kue');
+  await page.fill('#b-percent', '-60');
+  await page.click('#b-apply');
+  const blk = await page.textContent('#bulkSummary');
+  check('bulk preview blocks a change that breaks a variant', /1 diblokir: Bolu Pandan \(varian Setengah/.test(blk) &&
+    (await page.locator('#bulkList li[data-id="bolu-pandan"]').count()) === 0, blk);
+  await page.click('#b-cancel');
+
   // source: Kelvin chat 2026-12-14 ("update price") — single inline price edit (verified after reload below).
   await page.fill('#price-bolu-pandan', '47000');
   await page.press('#price-bolu-pandan', 'Tab');
+  // source: toko-demo review 2026-12-14 round 2 #3 — inline price that makes a variant Rp0 or less is refused and reverted.
+  await page.fill('#price-bolu-pandan', '20000');
+  await page.press('#price-bolu-pandan', 'Tab');
+  check('inline price breaking a variant is refused', (await val('bolu-pandan')) === 47000 && /varian Setengah/.test(await page.textContent('#listMsg')), await page.textContent('#listMsg'));
+  // source: toko-demo review 2026-12-14 round 2 #2 — inline price above Rp1.000.000.000 is refused and reverted.
+  await page.fill('#price-lapis-legit', '99999999999999999999999');
+  await page.press('#price-lapis-legit', 'Tab');
+  check('inline huge price refused', (await val('lapis-legit')) === 185000 && /1\.000\.000\.000/.test(await page.textContent('#listMsg')), await page.textContent('#listMsg'));
 
   // source: toko-demo review 2026-12-14 H1 (CSV "20,000" became Rp20, "115.000" became Rp115) — malformed rows block the whole paste.
   await page.fill('#b-csv', 'sku,harga\nKR-002,20,000');
@@ -206,17 +253,29 @@ function finish(browser, srv) {
   await page.fill('#b-csv', 'KR-002,abc');
   await page.click('#b-csv-apply');
   check('CSV non-number rejected', (await val('kastengel')) === 110000 && /harga tidak valid/.test(await page.textContent('#csvErrors')));
+  // source: toko-demo review 2026-12-14 round 2 #4 — "20,000" behind a semicolon or tab reaches parsePrice (2 columns) and must still be rejected; so must "20 00" and huge numbers.
+  for (const bad of ['KR-002;20,000', 'KR-002\t20,000', 'KR-002,20 00', 'KR-002;99999999999999999999999']) {
+    await page.fill('#b-csv', bad);
+    await page.click('#b-csv-apply');
+    check('CSV ' + JSON.stringify(bad) + ' rejected, price unchanged', (await val('kastengel')) === 110000 && /harga tidak valid/.test(await page.textContent('#csvErrors')), await page.textContent('#csvErrors'));
+  }
+  // source: toko-demo review 2026-12-14 round 2 #3 — CSV price that makes a variant Rp0 or less is rejected.
+  await page.fill('#b-csv', 'KU-001;20.000');
+  await page.click('#b-csv-apply');
+  check('CSV price breaking a variant rejected', (await val('bolu-pandan')) === 47000 && /varian Setengah/.test(await page.textContent('#csvErrors')), await page.textContent('#csvErrors'));
   await page.fill('#b-csv', 'sku,harga\nKR-002,115.000\nXX-999,1000');
   await page.click('#b-csv-apply');
   check('CSV with one unknown SKU changes nothing', (await val('kastengel')) === 110000 && /SKU tidak dikenal/.test(await page.textContent('#csvErrors')) &&
     /Tidak ada harga yang diubah/.test(await page.textContent('#bulkMsg')));
   // source: toko-demo review 2026-12-14 H1 — "115.000", "Rp 21.500" and tab/semicolon separators are read as whole rupiah.
-  await page.fill('#b-csv', 'sku;harga\nKR-002;115.000\nPS-003\tRp 21.500\nRT-002,Rp29.000');
+  // source: toko-demo review 2026-12-14 round 2 #7 — header after leading blank lines is skipped; Excel-style quoted cells are unwrapped.
+  await page.fill('#b-csv', '\n\nsku;harga\n"KR-002";"115.000"\nPS-003\tRp 21.500\nRT-002,Rp29.000');
   await page.click('#b-csv-apply');
   check('CSV "115.000" → 115000, tab "Rp 21.500" → 21500, "Rp29.000" → 29000',
     (await val('kastengel')) === 115000 && (await val('danish-keju')) === 21500 && (await val('roti-sobek-cokelat')) === 29000,
     [await val('kastengel'), await val('danish-keju'), await val('roti-sobek-cokelat')]);
   check('CSV error list cleared after a valid paste', (await page.locator('#csvErrors li').count()) === 0);
+  check('CSV success notes the removed quotes', /Tanda kutip/.test(await page.textContent('#bulkMsg')), await page.textContent('#bulkMsg'));
 
   // source: Kelvin chat 2026-12-14 — stock adjustment (verified after reload, in the export and on the storefront below).
   await page.fill('#stock-nastar', '3');
@@ -287,6 +346,8 @@ function finish(browser, srv) {
     await p.waitForSelector('body[data-ready="1"]');
     check('corrupt local copy ' + JSON.stringify(bad.slice(0, 20)) + ' recovers with a notice',
       /rusak/.test(await p.textContent('#listMsg')) && (await p.locator('#ptable tbody tr').count()) === committed.products.length);
+    // source: toko-demo review 2026-12-14 round 2 #5 — the unreadable copy is kept under tokoDemo.v2.corrupt before being replaced.
+    check('corrupt copy backed up before overwrite', (await p.evaluate(k => localStorage.getItem(k + '.corrupt'), KEY)) === bad && /\.corrupt/.test(await p.textContent('#listMsg')));
     await c.close();
   }
   // source: toko-demo review 2026-12-14 H2 — after the repository data changes, the seller is told and can reload it.
@@ -295,8 +356,23 @@ function finish(browser, srv) {
     const p = await c.newPage();
     await p.goto(base + 'seller/'); await p.waitForSelector('body[data-ready="1"]');
     check('fresh copy shows no stale warning', await p.isHidden('#staleBox'));
+    const c2 = await browser.newContext(); watch(c2);
+    const p2 = await c2.newPage();
+    await p2.goto(base + 'seller/'); await p2.waitForSelector('body[data-ready="1"]');
     const changed = JSON.parse(originalData); changed.meta.updated = '2027-01-02';
     fs.writeFileSync(dataFile, JSON.stringify(changed, null, 2));
+    // source: toko-demo review 2026-12-14 round 2 #6 — "Tetap pakai salinan lokal" stays dismissed for the session (it came back after the next action/reload).
+    await p2.reload(); await p2.waitForSelector('body[data-ready="1"]');
+    check('second copy sees the stale warning', await p2.isVisible('#staleBox'));
+    await p2.click('#keepLocal');
+    await p2.fill('#f-name', 'Tetap Lokal'); await p2.fill('#f-category', 'Uji'); await p2.fill('#f-price', '1000');
+    await p2.fill('#f-stock', '1'); await p2.fill('#f-sku', 'TL-001'); await p2.fill('#f-weight', '10');
+    await p2.click('#f-submit');
+    await p2.waitForSelector('tr[data-id="tetap-lokal"]');
+    check('stale warning stays dismissed after adding a product', await p2.isHidden('#staleBox'));
+    await p2.reload(); await p2.waitForSelector('body[data-ready="1"]');
+    check('stale warning stays dismissed after reload in the same session', await p2.isHidden('#staleBox'));
+    await c2.close();
     await p.reload(); await p.waitForSelector('body[data-ready="1"]');
     check('stale warning shown after repository data changed', await p.isVisible('#staleBox'));
     check('reload confirmation hidden until asked', await p.isHidden('#reloadConfirm'));
@@ -305,6 +381,18 @@ function finish(browser, srv) {
     await p.click('#reloadYes');
     check('reload replaces the local copy with the new data', /tanggal 2027-01-02/.test(await p.textContent('#baseInfo')) && await p.isHidden('#staleBox'));
     fs.writeFileSync(dataFile, originalData);
+    await c.close();
+  }
+  // source: toko-demo review 2026-12-14 round 2 #8 — two tabs on the same local copy: the other tab is warned instead of silently overwritten.
+  {
+    const c = await browser.newContext(); watch(c);
+    const a = await c.newPage(), b = await c.newPage();
+    await a.goto(base + 'seller/'); await a.waitForSelector('body[data-ready="1"]');
+    await b.goto(base + 'seller/'); await b.waitForSelector('body[data-ready="1"]');
+    check('no other-tab warning at start', (await b.textContent('#tabMsg')) === '');
+    await a.fill('#stock-nastar', '9'); await a.press('#stock-nastar', 'Tab');
+    await b.waitForFunction(() => document.getElementById('tabMsg').textContent !== '', null, { timeout: 3000 }).catch(() => {});
+    check('other tab warned after a change in the first tab', /tab lain/.test(await b.textContent('#tabMsg')), await b.textContent('#tabMsg'));
     await c.close();
   }
 
