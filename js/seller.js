@@ -218,6 +218,9 @@
   $('b-cancel').addEventListener('click', () => { bulkPlan = null; $('bulkPreview').hidden = true; msg($('bulkMsg'), 'Dibatalkan.', true); });
   $('b-confirm').addEventListener('click', () => {
     if (!bulkPlan || !bulkPlan.changes.length) return;
+    // Re-check at confirm time: a price edited inline after the preview makes the plan stale.
+    const stale = bulkPlan.changes.filter(c => { const p = find(c.id); return !p || p.price !== c.old; });
+    if (stale.length) { bulkPlan = null; $('bulkPreview').hidden = true; msg($('bulkMsg'), 'Harga berubah sejak pratinjau (' + stale.map(c => c.name).join(', ') + '). Buat pratinjau lagi.', false); return; }
     bulkPlan.changes.forEach(c => { const p = find(c.id); if (p) p.price = c.next; });
     const ok = log('Ubah harga massal ' + (bulkPlan.pct > 0 ? '+' : '') + bulkPlan.pct + '% untuk ' + (bulkPlan.cat || 'semua kategori') +
       ' (' + bulkPlan.changes.length + ' harga berubah), dibulatkan ke Rp500');

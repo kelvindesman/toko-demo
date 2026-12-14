@@ -125,7 +125,7 @@ function finish(browser, srv) {
   check('seller shows "Salinan lokal berdasarkan" with the data date', /Salinan lokal berdasarkan data toko tanggal \d{4}-\d{2}-\d{2}/.test(await page.textContent('#baseInfo')));
 
   // source: toko-demo review 2026-12-14 round 2 #1, #2, #4 — parsePrice itself: only well-formed whole rupiah up to Rp1.000.000.000; fails if it ever becomes lenient.
-  const priceCases = [['20000', 20000], ['20.000', 20000], ['Rp 20.000', 20000], ['Rp20.000', 20000], [' 20.000 ', 20000], ['1.000.000', 1000000],
+  const priceCases = [['20000', 20000], ['20.000', 20000], ['Rp 20.000', 20000], ['Rp20.000', 20000], ['Rp\u00a020.000', 20000], [' 20.000 ', 20000], ['1.000.000', 1000000],
     ['020000', 20000], ['1000000000', 1000000000], ['20,000', null], ['20 00', null], ['2 0 0', null], ['Rp  20.000', null], ['20.00', null],
     ['20.0000', null], ['1,5 juta', null], ['-5', null], ['', null], ['Rp', null], ['abc', null], ['1000000001', null], ['1.000.000.001', null],
     ['99999999999999999999999', null]];
@@ -224,6 +224,17 @@ function finish(browser, srv) {
   await page.click('#b-confirm');
   check('15000 stays 15000 and 28000 becomes 28500', (await val('roti-kopi-mentega')) === 15000 && (await val('roti-sobek-cokelat')) === 28500);
   check('bulk log counts only changed prices', /Ubah harga massal \+1% untuk Roti \(1 harga berubah\)/.test(await page.textContent('#log')));
+
+  // source: toko-demo review 2026-12-14 round 3 (bulk plan not re-validated) — a price edited inline after the preview makes the plan stale; confirm must refuse, not overwrite.
+  await page.selectOption('#b-category', 'Roti');
+  await page.fill('#b-percent', '10');
+  await page.click('#b-apply');
+  await page.fill('#price-roti-sobek-cokelat', '30000');
+  await page.press('#price-roti-sobek-cokelat', 'Tab');
+  await page.click('#b-confirm');
+  check('stale bulk plan refused at confirm, inline edit kept', (await val('roti-sobek-cokelat')) === 30000 && /Harga berubah sejak pratinjau/.test(await page.textContent('#bulkMsg')), await page.textContent('#bulkMsg'));
+  await page.fill('#price-roti-sobek-cokelat', '28500');
+  await page.press('#price-roti-sobek-cokelat', 'Tab');
 
   // source: toko-demo review 2026-12-14 round 2 #3 — bulk -60% on Kue would push Bolu Pandan's "Setengah" variant (-21.000) to Rp0 or less: blocked in the preview.
   await page.selectOption('#b-category', 'Kue');

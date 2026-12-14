@@ -20,7 +20,7 @@ window.Toko = (function () {
   // Anything else (e.g. "20,000", "20 00", "1,5 juta", "abc", above PRICE_MAX) returns null,
   // so a malformed value is rejected instead of being written as a wrong price.
   function parsePrice(raw) {
-    const s = String(raw == null ? '' : raw).trim().replace(/^rp\.? ?/i, '');
+    const s = String(raw == null ? '' : raw).trim().replace(/^rp\.?[ \u00a0]?/i, '');
     let n = null;
     if (/^\d+$/.test(s)) n = Number(s);
     else if (/^\d{1,3}(\.\d{3})+$/.test(s)) n = Number(s.replace(/\./g, ''));
