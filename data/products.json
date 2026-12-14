@@ -1,0 +1,251 @@
+{
+  "meta": {
+    "shop": "Toko Roti Kenari (fiktif)",
+    "fictional": true,
+    "note": "Semua produk, harga dan stok di file ini fiktif, dibuat untuk demo agen AI.",
+    "currency": "IDR",
+    "updated": "2026-12-14"
+  },
+  "products": [
+    {
+      "id": "roti-tawar-gandum",
+      "sku": "RT-001",
+      "name": "Roti Tawar Gandum",
+      "category": "Roti",
+      "price": 22000,
+      "stock": 14,
+      "weight_g": 450,
+      "variants": [
+        {
+          "label": "Biasa",
+          "price_add": 0
+        },
+        {
+          "label": "Iris tebal",
+          "price_add": 2000
+        }
+      ],
+      "description": "Roti tawar gandum utuh, dipanggang tiap pagi. Tanpa pengawet, tahan 3 hari di suhu ruang.",
+      "image": "img/roti-tawar-gandum.svg",
+      "status": "aktif"
+    },
+    {
+      "id": "roti-sobek-cokelat",
+      "sku": "RT-002",
+      "name": "Roti Sobek Cokelat",
+      "category": "Roti",
+      "price": 28000,
+      "stock": 10,
+      "weight_g": 400,
+      "variants": [
+        {
+          "label": "10 bagian",
+          "price_add": 0
+        }
+      ],
+      "description": "Roti sobek isi selai cokelat, 10 bagian.",
+      "image": "img/roti-sobek-cokelat.svg",
+      "status": "aktif"
+    },
+    {
+      "id": "roti-kopi-mentega",
+      "sku": "RT-003",
+      "name": "Roti Kopi Mentega",
+      "category": "Roti",
+      "price": 15000,
+      "stock": 20,
+      "weight_g": 90,
+      "variants": [
+        {
+          "label": "Satuan",
+          "price_add": 0
+        },
+        {
+          "label": "Isi 4",
+          "price_add": 42000
+        }
+      ],
+      "description": "Roti bundar berlapis krim kopi, isi mentega asin.",
+      "image": "img/roti-kopi-mentega.svg",
+      "status": "aktif"
+    },
+    {
+      "id": "croissant-mentega",
+      "sku": "PS-001",
+      "name": "Croissant Mentega",
+      "category": "Pastry",
+      "price": 18000,
+      "stock": 16,
+      "weight_g": 70,
+      "variants": [
+        {
+          "label": "Satuan",
+          "price_add": 0
+        },
+        {
+          "label": "Isi 6",
+          "price_add": 88000
+        }
+      ],
+      "description": "Croissant dengan mentega, 27 lapisan.",
+      "image": "img/croissant-mentega.svg",
+      "status": "aktif"
+    },
+    {
+      "id": "pain-au-chocolat",
+      "sku": "PS-002",
+      "name": "Pain au Chocolat",
+      "category": "Pastry",
+      "price": 20000,
+      "stock": 12,
+      "weight_g": 80,
+      "variants": [
+        {
+          "label": "Satuan",
+          "price_add": 0
+        }
+      ],
+      "description": "Pastry berlapis dengan dua batang cokelat hitam.",
+      "image": "img/pain-au-chocolat.svg",
+      "status": "aktif"
+    },
+    {
+      "id": "danish-keju",
+      "sku": "PS-003",
+      "name": "Danish Keju",
+      "category": "Pastry",
+      "price": 19000,
+      "stock": 9,
+      "weight_g": 85,
+      "variants": [
+        {
+          "label": "Satuan",
+          "price_add": 0
+        }
+      ],
+      "description": "Danish isi krim keju dan taburan keju parut.",
+      "image": "img/danish-keju.svg",
+      "status": "aktif"
+    },
+    {
+      "id": "bolu-pandan",
+      "sku": "KU-001",
+      "name": "Bolu Pandan",
+      "category": "Kue",
+      "price": 45000,
+      "stock": 6,
+      "weight_g": 500,
+      "variants": [
+        {
+          "label": "Utuh",
+          "price_add": 0
+        },
+        {
+          "label": "Setengah",
+          "price_add": -21000
+        }
+      ],
+      "description": "Bolu pandan lembut dari daun pandan asli, diameter 20 cm.",
+      "image": "img/bolu-pandan.svg",
+      "status": "aktif"
+    },
+    {
+      "id": "brownies-panggang",
+      "sku": "KU-002",
+      "name": "Brownies Panggang",
+      "category": "Kue",
+      "price": 55000,
+      "stock": 8,
+      "weight_g": 600,
+      "variants": [
+        {
+          "label": "Polos",
+          "price_add": 0
+        },
+        {
+          "label": "Kacang mete",
+          "price_add": 8000
+        }
+      ],
+      "description": "Brownies cokelat panggang dengan kulit renyah, loyang 20 x 20 cm.",
+      "image": "img/brownies-panggang.svg",
+      "status": "aktif"
+    },
+    {
+      "id": "lapis-legit",
+      "sku": "KU-003",
+      "name": "Lapis Legit",
+      "category": "Kue",
+      "price": 185000,
+      "stock": 3,
+      "weight_g": 900,
+      "variants": [
+        {
+          "label": "Utuh",
+          "price_add": 0
+        }
+      ],
+      "description": "Lapis legit 18 lapis dengan rempah, ukuran 20 x 10 cm.",
+      "image": "img/lapis-legit.svg",
+      "status": "aktif"
+    },
+    {
+      "id": "nastar",
+      "sku": "KR-001",
+      "name": "Nastar",
+      "category": "Kue Kering",
+      "price": 120000,
+      "stock": 15,
+      "weight_g": 450,
+      "variants": [
+        {
+          "label": "450 g",
+          "price_add": 0
+        },
+        {
+          "label": "250 g",
+          "price_add": -52000
+        }
+      ],
+      "description": "Nastar selai nanas buatan sendiri, toples 450 g.",
+      "image": "img/nastar.svg",
+      "status": "aktif"
+    },
+    {
+      "id": "kastengel",
+      "sku": "KR-002",
+      "name": "Kastengel",
+      "category": "Kue Kering",
+      "price": 110000,
+      "stock": 12,
+      "weight_g": 400,
+      "variants": [
+        {
+          "label": "400 g",
+          "price_add": 0
+        }
+      ],
+      "description": "Kastengel keju edam, toples 400 g.",
+      "image": "img/kastengel.svg",
+      "status": "aktif"
+    },
+    {
+      "id": "putri-salju",
+      "sku": "KR-003",
+      "name": "Putri Salju",
+      "category": "Kue Kering",
+      "price": 95000,
+      "stock": 11,
+      "weight_g": 350,
+      "variants": [
+        {
+          "label": "350 g",
+          "price_add": 0
+        }
+      ],
+      "description": "Kue putri salju dengan gula halus, toples 350 g.",
+      "image": "img/putri-salju.svg",
+      "status": "aktif"
+    }
+  ]
+}

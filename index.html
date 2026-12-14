@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Toko Roti Kenari (demo fiktif)</title>
+<meta name="description" content="Toko online demo dengan data fiktif, dipakai untuk menguji agen AI admin produk.">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%276%27 fill=%27%233b2f63%27/%3E%3Cellipse cx=%2716%27 cy=%2718%27 rx=%2710%27 ry=%277%27 fill=%27%23c9822b%27/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div class="demo-bar">Demo: toko dan semua produk di halaman ini fiktif, untuk uji agen AI.</div>
+<header class="top">
+  <a href="./">Toko Roti Kenari</a>
+  <nav><a href="./">Produk</a><a href="seller/">Halaman penjual</a></nav>
+</header>
+<main>
+  <div class="tools" role="search">
+    <label class="f"><span>Cari produk</span><input id="q" name="q" type="search" placeholder="Contoh: croissant" aria-label="Cari produk"></label>
+    <label class="f"><span>Kategori</span><select id="cat" name="cat" aria-label="Filter kategori"><option value="">Semua</option></select></label>
+    <label class="f"><span>Urutkan</span><select id="sort" name="sort" aria-label="Urutkan">
+      <option value="">Bawaan</option><option value="asc">Harga terendah</option><option value="desc">Harga tertinggi</option></select></label>
+  </div>
+  <p class="mute" id="count" aria-live="polite"></p>
+  <div class="grid" id="grid"></div>
+</main>
+<footer>Toko Roti Kenari adalah toko fiktif. Nama, produk, harga dan stok dibuat untuk demo, bukan penawaran nyata. Data: <code>data/products.json</code>.</footer>
+<script src="js/common.js"></script>
+<script>
+(async function () {
+  const { rp, esc, imgSrc } = Toko;
+  const res = await fetch('data/products.json', { cache: 'no-store' });
+  const doc = await res.json();
+  const all = doc.products.filter(p => p.status === 'aktif');
+  const cat = document.getElementById('cat');
+  [...new Set(all.map(p => p.category))].forEach(c => { const o = document.createElement('option'); o.value = c; o.textContent = c; cat.appendChild(o); });
+  function render() {
+    const q = document.getElementById('q').value.trim().toLowerCase();
+    const c = cat.value, s = document.getElementById('sort').value;
+    let list = all.filter(p => (!c || p.category === c) && (!q || (p.name + ' ' + p.description + ' ' + p.category).toLowerCase().includes(q)));
+    if (s === 'asc') list = list.slice().sort((a, b) => a.price - b.price);
+    if (s === 'desc') list = list.slice().sort((a, b) => b.price - a.price);
+    document.getElementById('count').textContent = list.length + ' produk';
+    document.getElementById('grid').innerHTML = list.length ? list.map(p =>
+      '<a class="card" data-id="' + esc(p.id) + '" href="produk.html?id=' + encodeURIComponent(p.id) + '">' +
+      '<img src="' + esc(imgSrc(p.image, '')) + '" alt="' + esc(p.name) + '" loading="lazy" width="240" height="240">' +
+      '<div class="b"><span class="n">' + esc(p.name) + '</span><span class="price">' + rp(p.price) + '</span>' +
+      '<span class="mute">' + esc(p.category) + ' · ' + (p.stock > 0 ? 'stok ' + p.stock : 'stok habis') + '</span></div></a>').join('')
+      : '<p class="empty">Produk tidak ditemukan.</p>';
+  }
+  ['q', 'cat', 'sort'].forEach(id => document.getElementById(id).addEventListener('input', render));
+  render();
+})();
+</script>
+</body>
+</html>

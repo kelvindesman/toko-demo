@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Produk · Toko Roti Kenari (demo fiktif)</title>
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%276%27 fill=%27%233b2f63%27/%3E%3Cellipse cx=%2716%27 cy=%2718%27 rx=%2710%27 ry=%277%27 fill=%27%23c9822b%27/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div class="demo-bar">Demo: toko dan semua produk di halaman ini fiktif, untuk uji agen AI.</div>
+<header class="top">
+  <a href="./">Toko Roti Kenari</a>
+  <nav><a href="./">Produk</a><a href="seller/">Halaman penjual</a></nav>
+</header>
+<main id="main"><p class="empty">Memuat…</p></main>
+<footer>Toko Roti Kenari adalah toko fiktif. Nama, produk, harga dan stok dibuat untuk demo, bukan penawaran nyata.</footer>
+<script src="js/common.js"></script>
+<script>
+(async function () {
+  const { rp, esc, imgSrc } = Toko;
+  const id = new URLSearchParams(location.search).get('id');
+  const doc = await (await fetch('data/products.json', { cache: 'no-store' })).json();
+  const p = doc.products.find(x => x.id === id && x.status === 'aktif');
+  const main = document.getElementById('main');
+  if (!p) { main.innerHTML = '<p class="empty">Produk tidak ditemukan. <a href="./">Kembali ke daftar produk</a></p>'; return; }
+  document.title = p.name + ' · Toko Roti Kenari (demo fiktif)';
+  main.innerHTML =
+    '<div class="pd"><img src="' + esc(imgSrc(p.image, '')) + '" alt="' + esc(p.name) + '" width="480" height="480">' +
+    '<div><h1 id="pname">' + esc(p.name) + '</h1>' +
+    '<p class="price" id="pprice" aria-live="polite">' + rp(p.price + p.variants[0].price_add) + '</p>' +
+    '<p class="mute">SKU ' + esc(p.sku) + ' · ' + esc(p.category) + ' · berat ' + p.weight_g + ' g · ' +
+    (p.stock > 0 ? 'stok ' + p.stock : 'stok habis') + '</p>' +
+    '<fieldset style="border:0;padding:0;margin:0 0 12px"><legend class="mute">Pilih varian</legend><div class="chips">' +
+    p.variants.map((v, i) => '<label><input type="radio" name="variant" value="' + i + '"' + (i ? '' : ' checked') + '> ' + esc(v.label) + '</label>').join('') +
+    '</div></fieldset><p>' + esc(p.description) + '</p>' +
+    '<p class="mute">Ini toko demo: tidak ada pembelian sungguhan.</p></div></div>';
+  main.querySelectorAll('input[name=variant]').forEach(r => r.addEventListener('change', () => {
+    document.getElementById('pprice').textContent = rp(p.price + p.variants[+r.value].price_add);
+  }));
+})();
+</script>
+</body>
+</html>
